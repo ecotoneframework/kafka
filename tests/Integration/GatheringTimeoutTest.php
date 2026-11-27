@@ -14,7 +14,7 @@ use Ecotone\Api\ExtensionObject\ModulePackageList;
 use Ecotone\Api\Kafka\KafkaMessageChannelBuilder;
 use Ecotone\Api\Lite\EcotoneLite;
 use Ecotone\Api\Messaging\GatheredParts;
-use Ecotone\Api\Scheduling\TimeSpan;
+use Ecotone\Api\Scheduling\Duration;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -40,7 +40,7 @@ final class GatheringTimeoutTest extends TestCase
                 return $part;
             }
 
-            #[Gathered(timeout: new TimeSpan(seconds: 30))]
+            #[Gathered(timeout: new Duration(seconds: 30))]
             #[Asynchronous('summaries')]
             #[InternalHandler('summary', endpointId: 'summary.handler')]
             public function summarize(GatheredParts $parts): void
@@ -55,7 +55,6 @@ final class GatheringTimeoutTest extends TestCase
         $this->expectExceptionMessage("Gathered handler 'summary' has a timeout but asynchronous channel 'summaries' cannot hold delayed messages. Use a channel builder implementing DelayedMessageChannelBuilder with delay support, enable delays on this channel, or remove timeout from #[Gathered].");
 
         EcotoneLite::bootstrapFlowTesting(
-            classesToResolve: [$handler::class],
             containerOrAvailableServices: [$handler],
             extensionObjects: [$channel],
             enabledModules: [ModulePackageList::KAFKA_PACKAGE],
