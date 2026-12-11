@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Ecotone\Kafka\Inbound;
 
 use Ecotone\Api\ExtensionObject\FinalFailureStrategy;
+use Ecotone\Api\Kafka\KafkaConsumerConfiguration;
 use Ecotone\Api\Kafka\KafkaHeader;
+use Ecotone\Api\Messaging\MessageBuilder;
 use Ecotone\Kafka\Configuration\KafkaAdmin;
-use Ecotone\Kafka\Configuration\KafkaConsumerConfiguration;
+use Ecotone\Messaging\Channel\Coroutine\CoroutineMessageChannelOpenSwooleSleep;
+use Ecotone\Messaging\Channel\Coroutine\CoroutineMessageChannelSwooleSleep;
 use Ecotone\Messaging\Config\Container\DefinedObject;
 use Ecotone\Messaging\Config\Container\Definition;
 use Ecotone\Messaging\Config\Container\MessagingContainerBuilder;
@@ -20,7 +23,6 @@ use Ecotone\Messaging\Handler\Gateway\NullEntrypointGateway;
 use Ecotone\Messaging\Handler\InterfaceToCall;
 use Ecotone\Messaging\Handler\InterfaceToCallRegistry;
 use Ecotone\Messaging\Handler\Logger\LoggingGateway;
-use Ecotone\Messaging\Support\MessageBuilder;
 
 /**
  * licence Enterprise
@@ -107,6 +109,7 @@ final class KafkaInboundChannelAdapterBuilder extends InterceptedChannelAdapterB
                 Reference::to(LoggingGateway::class),
                 $this->commitIntervalInMessages,
                 $this->channelName,
+                new Definition(extension_loaded('openswoole') ? CoroutineMessageChannelOpenSwooleSleep::class : CoroutineMessageChannelSwooleSleep::class),
             ]
         );
     }
@@ -201,16 +204,13 @@ final class KafkaInboundChannelAdapterBuilder extends InterceptedChannelAdapterB
         return $this;
     }
 
+    protected function withContinuesPolling(): bool
+    {
+        return true;
+    }
+
     public function __toString()
     {
         return 'Inbound Adapter with id ' . $this->endpointId;
-    }
-
-    /**
-     * @return string[]
-     */
-    protected function streamsConsumed(): array
-    {
-        return $this->topics === [] ? [$this->channelName] : $this->topics;
     }
 }

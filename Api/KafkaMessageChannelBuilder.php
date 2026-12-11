@@ -7,10 +7,10 @@ namespace Ecotone\Api\Kafka;
 use Ecotone\Api\ExtensionObject\DelayedMessageChannelBuilder;
 use Ecotone\Api\ExtensionObject\FinalFailureStrategy;
 use Ecotone\Api\ExtensionObject\MediaType;
+use Ecotone\Api\ExtensionObject\TimeToLiveMessageChannelBuilder;
 use Ecotone\Api\Scheduling\Duration;
 use Ecotone\Kafka\Channel\KafkaMessageChannel;
 use Ecotone\Kafka\Configuration\KafkaAdmin;
-use Ecotone\Kafka\Configuration\KafkaConsumerConfiguration;
 use Ecotone\Kafka\Inbound\KafkaInboundChannelAdapterBuilder;
 use Ecotone\Kafka\Outbound\KafkaOutboundChannelAdapterBuilder;
 use Ecotone\Kafka\Pulse\KafkaChannelDepthProbe;
@@ -18,6 +18,7 @@ use Ecotone\Messaging\Channel\DepthProbedMessageChannelBuilder;
 use Ecotone\Messaging\Channel\FinalFailureStrategyChannelBuilder;
 use Ecotone\Messaging\Channel\HighThroughputPublishingChannelBuilder;
 use Ecotone\Messaging\Channel\MessageChannelWithSerializationBuilder;
+use Ecotone\Messaging\Channel\StreamPartitionedBetweenConsumers;
 use Ecotone\Messaging\Config\Container\Definition;
 use Ecotone\Messaging\Config\Container\MessagingContainerBuilder;
 use Ecotone\Messaging\Config\Container\Reference;
@@ -30,9 +31,14 @@ use Ecotone\Messaging\Support\Assert;
  *
  * Use requires an Ecotone Enterprise licence (see LICENSE-ENTERPRISE; trial: https://ecotone.tech/pricing).
  */
-final class KafkaMessageChannelBuilder implements MessageChannelWithSerializationBuilder, DepthProbedMessageChannelBuilder, FinalFailureStrategyChannelBuilder, HighThroughputPublishingChannelBuilder, DelayedMessageChannelBuilder
+final class KafkaMessageChannelBuilder implements MessageChannelWithSerializationBuilder, DepthProbedMessageChannelBuilder, FinalFailureStrategyChannelBuilder, HighThroughputPublishingChannelBuilder, DelayedMessageChannelBuilder, TimeToLiveMessageChannelBuilder, StreamPartitionedBetweenConsumers
 {
     public function supportsDelayedMessages(): bool
+    {
+        return false;
+    }
+
+    public function supportsTimeToLive(): bool
     {
         return false;
     }
