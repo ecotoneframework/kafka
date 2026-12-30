@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Ecotone\Kafka\Configuration;
 
 use Closure;
+use Ecotone\Api\Kafka\ErrorCode\KafkaErrorCode;
 use Ecotone\Api\Kafka\KafkaBrokerConfiguration;
 use Ecotone\Api\Kafka\KafkaConsumer as KafkaConsumerAttribute;
 use Ecotone\Api\Kafka\KafkaConsumerConfiguration;
 use Ecotone\Api\Kafka\KafkaPublisherConfiguration;
 use Ecotone\Kafka\Inbound\BatchCommitCoordinator;
 use Ecotone\Kafka\Inbound\IntervalCommit;
+use Ecotone\Kafka\Inbound\PartitionsReadToTheEnd;
 use Ecotone\Kafka\Outbound\KafkaDeliveryTracker;
 use Ecotone\Messaging\Config\ConfigurationException;
 use Ecotone\Messaging\Handler\ExpressionEvaluationService;
@@ -66,6 +68,11 @@ final class KafkaAdmin
     private array $batchCommitCoordinators = [];
 
     /**
+     * @var PartitionsReadToTheEnd[]
+     */
+    private array $partitionsReadToTheEnd = [];
+
+    /**
      * @var KafkaDeliveryTracker[]
      */
     private array $deliveryTrackers = [];
@@ -117,7 +124,7 @@ final class KafkaAdmin
 
     public function getConfigurationForPublisher(string $referenceName): KafkaPublisherConfiguration
     {
-        return $this->publisherConfigurations[$referenceName] ?? throw ConfigurationException::create("Publisher configuration for {$referenceName} not found");
+        return $this->publisherConfigurations[$referenceName] ?? throw ConfigurationException::create("Publisher configuration for {$referenceName} not found", KafkaErrorCode::PublisherConfigurationNotFound);
     }
 
     public function getConsumer(string $endpointId, string $channelName, string $groupMember = self::PROCESS_GROUP_MEMBER, int $consumersInTheProcess = 1): KafkaConsumer
@@ -164,6 +171,18 @@ final class KafkaAdmin
         }
 
         return $batchCommitCoordinator;
+    }
+
+    public function getPartitionsReadToTheEnd(KafkaConsumer $consumer, string $endpointId, string $channelName, string $groupMember): PartitionsReadToTheEnd
+    {
+        $consumerKey = $this->consumerKey(endpointId: $endpointId, channelName: $channelName, groupMember: $groupMember);
+        $partitionsReadToTheEnd = $this->partitionsReadToTheEnd[$consumerKey] ?? null;
+        if ($partitionsReadToTheEnd === null || $partitionsReadToTheEnd->consumer !== $consumer) {
+            $partitionsReadToTheEnd = new PartitionsReadToTheEnd($consumer);
+            $this->partitionsReadToTheEnd[$consumerKey] = $partitionsReadToTheEnd;
+        }
+
+        return $partitionsReadToTheEnd;
     }
 
     /**
@@ -226,7 +245,7 @@ final class KafkaAdmin
         } catch (Exception $exception) {
             $this->loggingGateway->info('Failed to close consumer: ' . $exception->getMessage(), ['exception' => $exception]);
         } finally {
-            unset($this->initializedConsumers[$consumerKey], $this->batchCommitCoordinators[$consumerKey]);
+            unset($this->initializedConsumers[$consumerKey], $this->batchCommitCoordinators[$consumerKey], $this->partitionsReadToTheEnd[$consumerKey]);
         }
     }
 
@@ -269,6 +288,7 @@ final class KafkaAdmin
         $conf->setRebalanceCb(
             static function (KafkaConsumer $consumer, int $error, ?array $partitions = null) use ($kafkaAdmin, $consumerKey, $isCooperative): void {
                 $partitions ??= [];
+                $kafkaAdmin->get()?->forgetTheEndOfRebalancedPartitions(consumerKey: $consumerKey, consumer: $consumer, partitions: $partitions);
                 if ($error === RD_KAFKA_RESP_ERR__ASSIGN_PARTITIONS) {
                     if ($isCooperative) {
                         assert(method_exists($consumer, 'incrementalAssign'));
@@ -314,6 +334,19 @@ final class KafkaAdmin
         }
 
         $batchCommitCoordinator->recordAnswerOfTheBroker(error: $error, partitions: $partitions);
+    }
+
+    /**
+     * @param TopicPartition[] $partitions
+     */
+    private function forgetTheEndOfRebalancedPartitions(string $consumerKey, KafkaConsumer $consumer, array $partitions): void
+    {
+        $partitionsReadToTheEnd = $this->partitionsReadToTheEnd[$consumerKey] ?? null;
+        if ($partitionsReadToTheEnd === null || $partitionsReadToTheEnd->consumer !== $consumer) {
+            return;
+        }
+
+        $partitionsReadToTheEnd->forget($partitions);
     }
 
     /**
@@ -365,11 +398,12 @@ final class KafkaAdmin
     {
         $producer = $this->getProducer($referenceName);
         $topicName = $this->getTopicNameForProducer($referenceName);
+        $publisherConfiguration = $this->getConfigurationForPublisher($referenceName);
+        $topicConfiguration = $this->getConfigurationForTopic($topicName);
+        $topicConfiguration->set('message.timeout.ms', (string) $publisherConfiguration->getMessageTimeout());
+        $topicConfiguration->set('request.timeout.ms', (string) $publisherConfiguration->getRequestTimeout());
 
-        return $producer->newTopic(
-            $topicName,
-            $this->getConfigurationForTopic($topicName)
-        );
+        return $producer->newTopic($topicName, $topicConfiguration);
     }
 
     /**
@@ -430,7 +464,7 @@ final class KafkaAdmin
             return $defaultChannelConfig;
         }
 
-        throw ConfigurationException::create("Consumer configuration for {$channelName} not found");
+        throw ConfigurationException::create("Consumer configuration for {$channelName} not found", KafkaErrorCode::ConsumerConfigurationNotFound);
     }
 
     public function isUsedAsInputChannelForDifferentEndpoint(KafkaConsumerAttribute $defaultChannelConfig, string $endpointId): bool

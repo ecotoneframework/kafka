@@ -7,6 +7,8 @@ namespace Ecotone\Kafka\Configuration;
 use Ecotone\AnnotationFinder\AnnotatedMethod;
 use Ecotone\AnnotationFinder\AnnotationFinder;
 use Ecotone\Api\Attribute\ModuleAnnotation;
+use Ecotone\Api\ErrorCode\LicenceErrorCode;
+use Ecotone\Api\ErrorCode\MessagingErrorCode;
 use Ecotone\Api\ExtensionObject\FinalFailureStrategy;
 use Ecotone\Api\ExtensionObject\MediaType;
 use Ecotone\Api\ExtensionObject\ModulePackageList;
@@ -114,7 +116,8 @@ final class KafkaModule extends NoExternalConfigurationModule implements Annotat
                     throw ConfigurationException::create(
                         "Message group ID '{$messageGroupId}' is already used by channel '{$messageGroupIdToChannelMap[$messageGroupId]}'. " .
                         'Each Message Channel must have a unique message group ID to maintain processing isolation. ' .
-                        "Channel '{$channelName}' is trying to use the same message group ID."
+                        "Channel '{$channelName}' is trying to use the same message group ID.",
+                        MessagingErrorCode::MessageGroupIdAlreadyUsed
                     );
                 }
 
@@ -154,7 +157,10 @@ final class KafkaModule extends NoExternalConfigurationModule implements Annotat
         foreach ($consumerConfigurations as $consumerConfiguration) {
             $kafkaBrokerConfigurations[$consumerConfiguration->getBrokerConfigurationReference()] = Reference::to($consumerConfiguration->getBrokerConfigurationReference());
         }
-        foreach ($publisherConfigurations as $publisherConfiguration) {
+        foreach ($publisherConfigurations as $publisherReference => $publisherConfiguration) {
+            $publisherConfiguration = $this->withTheDeliveryTimeoutsOfItsTopic($publisherConfiguration, $topicConfigurations[$topicReferenceMapping[$publisherConfiguration->defaultTopicName] ?? $publisherConfiguration->defaultTopicName] ?? null);
+            $publisherConfigurations[$publisherReference] = $publisherConfiguration;
+            $publisherConfiguration->verifyDeliveryTimeouts();
             $kafkaBrokerConfigurations[$publisherConfiguration->brokerConfigurationReference] = Reference::to($publisherConfiguration->brokerConfigurationReference);
         }
         if ($kafkaConsumers !== [] && ! array_key_exists(KafkaBrokerConfiguration::class, $kafkaBrokerConfigurations)) {
@@ -219,7 +225,8 @@ final class KafkaModule extends NoExternalConfigurationModule implements Annotat
         throw LicensingException::create(
             'Kafka is used here (' . implode(', ', $usages) . '), but the Kafka module is available only with Ecotone Enterprise licence. '
             . "Pass the licence key - licenceKey in your framework's Ecotone configuration, or EcotoneLite::bootstrapFlowTesting(..., licenceKey: '...') in a test - "
-            . 'or remove the Kafka configuration listed. See https://docs.ecotone.tech/enterprise for details.'
+            . 'or remove the Kafka configuration listed. See https://docs.ecotone.tech/enterprise for details.',
+            LicenceErrorCode::Kafka
         );
     }
 
@@ -248,6 +255,24 @@ final class KafkaModule extends NoExternalConfigurationModule implements Annotat
     public function getModulePackageName(): string
     {
         return 'kafka';
+    }
+
+    private function withTheDeliveryTimeoutsOfItsTopic(KafkaPublisherConfiguration $publisherConfiguration, ?TopicConfiguration $topicConfiguration): KafkaPublisherConfiguration
+    {
+        $timeoutsOfTheTopic = array_diff_key(
+            array_intersect_key($topicConfiguration?->getConfiguration() ?? [], array_flip(['message.timeout.ms', 'request.timeout.ms'])),
+            $publisherConfiguration->getConfiguration(),
+        );
+        if ($timeoutsOfTheTopic === []) {
+            return $publisherConfiguration;
+        }
+
+        $publisherConfiguration = clone $publisherConfiguration;
+        foreach ($timeoutsOfTheTopic as $deliveryTimeout => $value) {
+            $publisherConfiguration->setConfiguration($deliveryTimeout, $value);
+        }
+
+        return $publisherConfiguration;
     }
 
     private function registerMessagePublisher(Configuration $messagingConfiguration, KafkaPublisherConfiguration $extensionObject, ServiceConfiguration $applicationConfiguration): void
